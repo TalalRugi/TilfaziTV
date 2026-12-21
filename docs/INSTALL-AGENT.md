@@ -95,3 +95,16 @@ Files named `Name-Light`, `Name-Regular`, `Name-Medium`, `Name-Bold` are weights
 (`Name[wght].ttf`) works too. The font then shows under «إعدادات تلفازي» ← «الخط», by its file name. A font whose
 licence forbids passing it on (Thmanyah's, for one) the person must download themselves; you may still push their
 own copy to their own TV.
+
+## Changing an app's picture
+
+If the person wants another picture for an app on tilfazi's home (from 1.0.1), put it in tilfazi's folder on the TV,
+named by the app's package:
+
+```bash
+adb shell mkdir -p /sdcard/Android/data/app.tilfazi.tv/files/icons
+adb push picture.png /sdcard/Android/data/app.tilfazi.tv/files/icons/<package>.png
+```
+
+`.png`, `.jpg` or `.webp`. A wide picture (16:9, 320×180 or larger) fills the card like a TV banner; a square one shows
+as an icon. It shows the next time the home comes back; delete the file to bring the app's own picture back.

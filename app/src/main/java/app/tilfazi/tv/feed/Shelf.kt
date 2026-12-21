@@ -74,13 +74,26 @@ object Shelf {
         java.io.File(c.filesDir, "shelf.json").writeText(a.toString())
     }
 
+    /**
+     * The owner's own pictures for apps, put from a computer like the fonts: `files/icons/<package>.png` (or .jpg,
+     * .webp) in tilfazi's folder. A wide picture fills the card like a banner; a square one shows as an icon.
+     */
+    private fun iconsDir(c: Context) = c.getExternalFilesDir("icons")
+    private fun ownIcon(dir: java.io.File?, pkg: String) =
+        dir?.let { d -> listOf("png", "jpg", "webp").map { java.io.File(d, "$pkg.$it") }.firstOrNull { it.isFile } }
+    /** changes whenever a picture is added, replaced or removed, so the list is drawn again without a restart */
+    private fun iconsStamp(c: Context) = iconsDir(c)?.listFiles()?.sumOf { it.name.hashCode().toLong() + it.lastModified() } ?: 0L
+    private var lastIcons = 0L
+
     /** the list, from memory when nothing changed */
     fun cached(c: Context, given: Map<String, String>): List<Title> =
-        if (last.isNotEmpty() && given == lastNames && !changed(c)) last else load(c, given)
+        if (last.isNotEmpty() && given == lastNames && !changed(c) && iconsStamp(c) == lastIcons) last else load(c, given)
 
     fun load(c: Context, given: Map<String, String>): List<Title> {
         val pm = c.packageManager
         val seq = pm.getChangedPackages(0)?.sequenceNumber ?: 0
+        val icons = iconsDir(c)
+        val iconsNow = iconsStamp(c)
         val seen = LinkedHashMap<String, Title>()
         // On a TV only the apps made for it, as the TV's own home lists them; elsewhere every launchable app
         val tv = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
@@ -92,22 +105,28 @@ object Shelf {
                 if (info.packageName == c.packageName || info.packageName in seen) continue
                 // the art drawn once and kept on disk by package and version: no drawable to decode next time
                 val stamp = runCatching { pm.getPackageInfo(info.packageName, 0).lastUpdateTime }.getOrDefault(0L)
-                val file = java.io.File(java.io.File(c.cacheDir, "art").apply { mkdirs() }, "${info.packageName}-$stamp.png")
+                // the owner's picture, when there is one, is kept under its own name: removing it brings the app's own back
+                val mine = ownIcon(icons, info.packageName)
+                val mark = mine?.let { "-o${it.lastModified()}" } ?: ""
+                val file = java.io.File(java.io.File(c.cacheDir, "art").apply { mkdirs() }, "${info.packageName}-$stamp$mark.png")
                 val keptArt = if (file.isFile) BitmapFactory.decodeFile(file.path) else null
-                val banner = if (keptArt != null) null else info.loadBanner(pm) ?: info.applicationInfo.loadBanner(pm)
-                val wide = if (keptArt != null) keptArt.width > keptArt.height else banner != null
+                val ownArt = if (keptArt == null && mine != null) BitmapFactory.decodeFile(mine.path) else null
+                val banner = if (keptArt != null || ownArt != null) null else info.loadBanner(pm) ?: info.applicationInfo.loadBanner(pm)
+                val wide = (keptArt ?: ownArt)?.let { it.width > it.height } ?: (banner != null)
                 val open = Intent(Intent.ACTION_MAIN).addCategory(category)
                     .setClassName(info.packageName, info.name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                 val own = r.loadLabel(pm).toString()
                 val label = given[info.packageName] ?: arabic[info.packageName] ?: own
-                val bmp = keptArt ?: (banner ?: r.loadIcon(pm)).toBitmap(if (wide) 320 else 144, if (wide) 180 else 144).also { b ->
+                val w = if (wide) 320 else 144
+                val h = if (wide) 180 else 144
+                val bmp = keptArt ?: (ownArt?.let { Bitmap.createScaledBitmap(it, w, h, true) } ?: (banner ?: r.loadIcon(pm)).toBitmap(w, h)).also { b ->
                     runCatching { file.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
                 }
                 seen[info.packageName] = Title(info.packageName, label, bmp.asImageBitmap(), wide, open)
             }
         }
-        return seen.values.sortedBy { it.label }.also { last = it; lastNames = given; lastSeq = seq; remember(c, it) }
+        return seen.values.sortedBy { it.label }.also { last = it; lastNames = given; lastSeq = seq; lastIcons = iconsNow; remember(c, it) }
     }
 
     /** the favourites row holds at most this many */
